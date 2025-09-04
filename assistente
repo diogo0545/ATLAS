@@ -1,0 +1,147 @@
+"""
+Assistente Virtual Autônomo ATLAS (voz + texto) — protótipo em Python
+
+Código funcional com modo interativo em tempo real e entradas simuladas.
+"""
+from __future__ import annotations
+import os
+import json
+import threading
+import random
+from dataclasses import dataclass, field
+from typing import Optional, Dict, Any, List
+
+# ----------------------------- Config -----------------------------
+@dataclass
+class Config:
+    wake_words: List[str] = field(default_factory=lambda: ["atlas", "ei atlas", "ô atlas", "olá atlas", "oi atlas", "hey atlas"])
+    test_mode: bool = True  # Se True, imprime no terminal tudo que é digitado ou gerado
+
+CFG = Config()
+
+# ----------------------------- Utils -----------------------------
+def safe_print(*args, **kwargs):
+    try:
+        print(*args, **kwargs)
+    except Exception:
+        pass
+
+# ----------------------------- SpeechIO Simulado -----------------------------
+class SpeechIO:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        safe_print("Módulo de voz simulado ativado.")
+
+    def listen(self, prompt: str = "Você diz: ") -> Optional[str]:
+        try:
+            text = input(prompt)
+            if self.cfg.test_mode:
+                safe_print(f"[TEST MODE] Captado: {text}")
+            return text
+        except Exception as e:
+            safe_print("Erro ao capturar entrada de texto:", e)
+            return None
+
+    def speak(self, text: str):
+        if text:
+            print(f"ATLAS: {text}")
+            if self.cfg.test_mode:
+                safe_print(f"[TEST MODE] ATLAS falou: {text}")
+
+# ----------------------------- Memory -----------------------------
+class Memory:
+    def __init__(self, path: str):
+        self.path = path
+        self.data = {"chat": [], "notes": []}
+        self._load()
+
+    def _load(self):
+        if os.path.exists(self.path):
+            try:
+                with open(self.path, "r", encoding="utf-8") as f:
+                    self.data = json.load(f)
+            except Exception:
+                safe_print("Erro ao carregar memória, iniciando nova.")
+
+    def save(self):
+        try:
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            safe_print("Erro ao salvar memória:", e)
+
+    def add_chat(self, role: str, content: str):
+        self.data.setdefault("chat", []).append({"role": role, "content": content})
+        self.data["chat"] = self.data["chat"][-50:]
+        self.save()
+
+# ----------------------------- NLU -----------------------------
+class NLU:
+    def __init__(self, memory: Memory):
+        self.memory = memory
+
+    def intent_and_reply(self, user_text: str) -> Dict[str, Any]:
+        return {"intent": "smalltalk", "reply": f"Você disse: {user_text}"}
+
+# ----------------------------- CommandRouter -----------------------------
+class CommandRouter:
+    def run(self, cmd: Optional[str], meta: Dict[str, Any]) -> str:
+        return f"Comando executado: {cmd}" if cmd else "Nenhum comando."
+
+# ----------------------------- Assistant Core -----------------------------
+class AssistantCore:
+    activation_phrases = [
+        "Sim, estou ouvindo.",
+        "Fale, estou pronto.",
+        "Diga, estou à disposição.",
+        "Oi, pode falar.",
+        "Estou aqui, o que deseja?"
+    ]
+
+    def __init__(self):
+        self.cfg = CFG
+        self.speech = SpeechIO(self.cfg)
+        self.memory = Memory("assistant_memory.json")
+        self.nlu = NLU(self.memory)
+        self.router = CommandRouter()
+        self._stop = threading.Event()
+
+    def handle_text(self, text: str) -> str:
+        self.memory.add_chat("user", text)
+        result = self.nlu.intent_and_reply(text)
+        reply = result.get("reply")
+        self.memory.add_chat("assistant", reply)
+        return reply
+
+    def wake_loop(self):
+        safe_print("ATLAS pronto para interação em tempo real. Digite suas mensagens.")
+        while not self._stop.is_set():
+            heard = self.speech.listen()
+            if heard is None:
+                continue
+            low = heard.lower()
+            if any(word in low for word in self.cfg.wake_words):
+                activation = random.choice(self.activation_phrases)
+                self.speech.speak(activation)
+                self.dialog_loop()
+
+    def dialog_loop(self):
+        self.speech.speak("Pode falar.")
+        text = self.speech.listen()
+        if not text:
+            self.speech.speak("Não captei. Pode repetir?")
+            return
+        reply = self.handle_text(text)
+        self.speech.speak(reply)
+
+    def stop(self):
+        self._stop.set()
+
+# ----------------------------- Main Interativo -----------------------------
+if __name__ == "__main__":
+    core = AssistantCore()
+    try:
+        core.wake_loop()
+    except KeyboardInterrupt:
+        core.stop()
+        print("ATLAS finalizado.")
